@@ -63,21 +63,90 @@ CUSTOMER_GROUPS = {
     "benazir": "-5087901312"
 }
 
+def get_customer_chat_id(customer_name, customer_chat_id=None):
+    """Mijozning Telegram guruh ID si: avval saqlangan chat_id, keyin aniq nom, keyin nom ichidagi eng uzun kalit"""
+    if customer_chat_id:
+        return customer_chat_id
+    name = (customer_name or '').lower().strip()
+    if not name:
+        return None
+    if name in CUSTOMER_GROUPS:
+        return CUSTOMER_GROUPS[name]
+    # Mijoz nomi kalitdan qisqa bo'lsa moslanmaydi: "bek patir" -> "azizbek patir" guruhiga ketmasligi kerak
+    matches = [key for key in CUSTOMER_GROUPS if key in name]
+    if matches:
+        return CUSTOMER_GROUPS[max(matches, key=len)]
+    return None
+
+def post_telegram_message(chat_id, text):
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        response = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=5)
+        if response.status_code != 200:
+            print(f"[XATO] Telegram error ({chat_id}): {response.status_code} - {response.text}")
+        return response.status_code == 200
+    except Exception as e:
+        print(f"[XATO] Telegram exception ({chat_id}): {e}")
+        return False
+
+def send_telegram_async(customer_name, customer_chat_id, text):
+    import threading
+    chat_id = get_customer_chat_id(customer_name, customer_chat_id)
+    if not chat_id:
+        print(f"Telegram group not found for: {customer_name}")
+        return
+    thread = threading.Thread(target=post_telegram_message, args=(chat_id, text))
+    thread.daemon = True
+    thread.start()
+
+def sale_summary_lines(mijoz_nomi, sana, created_at, non_turi, miqdor, narx, jami):
+    vaqt = created_at.strftime('%H:%M') if created_at else ''
+    return [
+        f"Mijoz: {mijoz_nomi}",
+        f"Sana: {sana.strftime('%d.%m.%Y')} {vaqt}".rstrip(),
+        f"Non turi: {non_turi}",
+        f"Miqdor: {miqdor} dona",
+        f"Narx: {float(narx or 0):,.0f} so'm",
+        f"Jami: {float(jami or 0):,.0f} so'm",
+    ]
+
+def take_from_driver_inventory(driver_id, non_turi, miqdor, prefer_sana=None):
+    """Haydovchi qoldig'idan nonni ayirish (sanasidan qat'i nazar). Ayirib bo'lmagan miqdorni qaytaradi."""
+    inventories = DriverInventory.query.filter(
+        DriverInventory.driver_id == driver_id,
+        DriverInventory.miqdor > 0,
+        func.lower(func.trim(DriverInventory.non_turi)) == func.lower(func.trim(non_turi))
+    ).order_by(DriverInventory.sana.desc(), DriverInventory.id.desc()).all()
+    if prefer_sana:
+        inventories.sort(key=lambda inv: inv.sana != prefer_sana)
+
+    remaining = miqdor
+    for inv in inventories:
+        if remaining <= 0:
+            break
+        olinadi = min(inv.miqdor, remaining)
+        inv.miqdor -= olinadi
+        inv.updated_at = uz_datetime()
+        remaining -= olinadi
+    return remaining
+
+def driver_inventory_total(driver_id, non_turi):
+    return db.session.query(func.sum(DriverInventory.miqdor)).filter(
+        DriverInventory.driver_id == driver_id,
+        func.lower(func.trim(DriverInventory.non_turi)) == func.lower(func.trim(non_turi))
+    ).scalar() or 0
+
+def add_to_driver_inventory(driver_id, non_turi, miqdor, sana):
+    inventory = DriverInventory.query.filter_by(driver_id=driver_id, non_turi=non_turi, sana=sana).first()
+    if inventory:
+        inventory.miqdor += miqdor
+        inventory.updated_at = uz_datetime()
+    else:
+        db.session.add(DriverInventory(driver_id=driver_id, non_turi=non_turi, miqdor=miqdor, sana=sana))
+
 def send_telegram_notification(customer_name, sale_data, customer_chat_id=None):
     """Send sale notification to customer's Telegram group"""
-    # Find matching chat ID
-    chat_id = None
-    
-    # Avval mijozning saqlangan chat_id sini tekshirish
-    if customer_chat_id:
-        chat_id = customer_chat_id
-    else:
-        # CUSTOMER_GROUPS dan qidirish
-        customer_lower = customer_name.lower().strip()
-        for key, value in CUSTOMER_GROUPS.items():
-            if key.lower() in customer_lower or customer_lower in key.lower():
-                chat_id = value
-                break
+    chat_id = get_customer_chat_id(customer_name, customer_chat_id)
     
     if not chat_id:
         print(f"Telegram group not found for: {customer_name}")
@@ -143,13 +212,7 @@ def check_debt_limit(customer, sale_id=None):
             db.session.commit()
             
             # Send Telegram Notification to the Customer Group
-            chat_id = customer.telegram_chat_id
-            if not chat_id:
-                customer_lower = customer.nomi.lower().strip()
-                for key, value in CUSTOMER_GROUPS.items():
-                    if key.lower() in customer_lower or customer_lower in key.lower():
-                        chat_id = value
-                        break
+            chat_id = get_customer_chat_id(customer.nomi, customer.telegram_chat_id)
             
             if chat_id:
                 try:
@@ -178,15 +241,7 @@ def send_daily_sales_reports():
     ).all()
     
     for mijoz_id, mijoz_nomi, custom_chat_id, jami_qarz in sales_today:
-        chat_id = None
-        if custom_chat_id:
-            chat_id = custom_chat_id
-        else:
-            customer_lower = mijoz_nomi.lower().strip()
-            for key, value in CUSTOMER_GROUPS.items():
-                if key.lower() in customer_lower or customer_lower in key.lower():
-                    chat_id = value
-                    break
+        chat_id = get_customer_chat_id(mijoz_nomi, custom_chat_id)
         
         if not chat_id:
             continue
@@ -373,7 +428,7 @@ def bulk_pay_debt():
     # Hozirgi ochiq smenani aniqlash
     open_smena = DayStatus.query.filter_by(status='ochiq').order_by(DayStatus.id.desc()).first()
     current_smena = open_smena.smena if open_smena else 1
-    today = datetime.now().date()
+    today = uz_datetime().date()
     
     for sid in sale_ids:
         sale = Sale.query.get(sid)
@@ -482,7 +537,7 @@ def pay_debt(sale_id):
         cash_izoh = f"Qarz to'lovi: {customer.nomi if customer else 'Nomalum'} ({'eski qarz' if is_old_debt else 'bugungi'})"
         
         new_cash = Cash(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             smena=current_smena,
             kirim=payment,
             balans=current_balance + payment,
@@ -594,7 +649,7 @@ def add_sale():
             xodim_nomi = current_user.ism
 
         new_sale = Sale(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             smena=current_smena,
             mijoz_id=mijoz_id,
             non_turi=non_turi_saqlash,
@@ -617,7 +672,7 @@ def add_sale():
                 last_cash = Cash.query.order_by(Cash.id.desc()).first()
                 current_balance = last_cash.balans if last_cash and last_cash.balans is not None else Decimal('0')
                 new_cash = Cash(
-                    sana=datetime.now().date(),
+                    sana=uz_datetime().date(),
                     smena=current_smena,
                     kirim=tolandi,
                     balans=current_balance + tolandi,
@@ -689,7 +744,7 @@ def add_sale():
                 "jami_summa": Decimal(str(jami)),
                 "tolandi": Decimal(str(tolandi)),
                 "qarz": Decimal(str(qarz)),
-                "xodim": current_user.ism
+                "xodim": xodim_nomi
             }
             import threading
             telegram_thread = threading.Thread(
@@ -727,6 +782,8 @@ def edit_sale(id):
         old_tolandi = sale.tolandi
         old_mijoz_id = sale.mijoz_id
         old_xodim_id = sale.xodim_id
+        old_customer = Customer.query.get(old_mijoz_id) if old_mijoz_id else None
+        old_snapshot = (sale.sana, sale.created_at, sale.non_turi, sale.miqdor, sale.narx_dona, sale.jami_summa)
         
         # Inventoryni yangilash
         new_xodim_id_str = request.form.get('xodim_id')
@@ -845,6 +902,37 @@ def edit_sale(id):
             driver_payment.driver_id = new_xodim_id
         
         db.session.commit()
+
+        new_customer = Customer.query.get(sale.mijoz_id) if sale.mijoz_id else None
+        new_snapshot = (sale.sana, sale.created_at, sale.non_turi, sale.miqdor, sale.narx_dona, sale.jami_summa)
+        if old_mijoz_id == sale.mijoz_id:
+            if new_customer and old_snapshot != new_snapshot:
+                text = "\n".join(
+                    ["SOTUV TAHRIRLANDI", "", "Avval:"]
+                    + sale_summary_lines(new_customer.nomi, *old_snapshot)
+                    + ["", "Hozir:"]
+                    + sale_summary_lines(new_customer.nomi, *new_snapshot)
+                    + ["", f"Tahrirladi: {current_user.ism}"]
+                )
+                send_telegram_async(new_customer.nomi, new_customer.telegram_chat_id, text)
+        else:
+            if old_customer:
+                text = "\n".join(
+                    ["SOTUV BEKOR QILINDI (boshqa mijozga o'tkazildi)", ""]
+                    + sale_summary_lines(old_customer.nomi, *old_snapshot)
+                    + ["", f"Tahrirladi: {current_user.ism}"]
+                )
+                send_telegram_async(old_customer.nomi, old_customer.telegram_chat_id, text)
+            if new_customer:
+                text = "\n".join(
+                    ["YANGI SOTUV (tahrir orqali)", ""]
+                    + sale_summary_lines(new_customer.nomi, *new_snapshot)
+                    + [f"To'landi: {float(sale.tolandi or 0):,.0f} so'm",
+                       f"Qarz: {float(sale.qoldiq_qarz or 0):,.0f} so'm",
+                       "", f"Tahrirladi: {current_user.ism}"]
+                )
+                send_telegram_async(new_customer.nomi, new_customer.telegram_chat_id, text)
+
         flash('Sotuv ma\'lumoti yangilandi', 'success')
         return redirect(url_for('sales.list_sales'))
     
@@ -875,12 +963,27 @@ def delete_sale(id):
     
     # Delete related cash entry if exists
     if sale.tolandi > 0 and mijoz_id and customer:
-        cash_entry = Cash.query.filter(
-            Cash.izoh.like(f'%Sotuv: {customer.nomi}%'),
-            Cash.kirim == sale.tolandi
-        ).order_by(Cash.id.desc()).first()
+        from datetime import timedelta
+        candidates = Cash.query.filter(
+            Cash.izoh == f"Sotuv: {customer.nomi}",
+            Cash.kirim == sale.tolandi,
+            Cash.turi == 'Sotuv'
+        ).all()
+        cash_entry = None
+        if sale.created_at:
+            # kassa.created_at UTC da, sotuvlar.created_at O'zbekiston vaqtida (UTC+5)
+            sale_utc = sale.created_at - timedelta(hours=5)
+            timed = [c for c in candidates if c.created_at and abs(c.created_at - sale_utc) <= timedelta(minutes=10)]
+            if timed:
+                cash_entry = min(timed, key=lambda c: abs(c.created_at - sale_utc))
+        else:
+            same_day = [c for c in candidates if c.sana == sale.sana]
+            if len(same_day) == 1:
+                cash_entry = same_day[0]
         if cash_entry:
             db.session.delete(cash_entry)
+
+    deleted_snapshot = (sale.sana, sale.created_at, sale.non_turi, sale.miqdor, sale.narx_dona, sale.jami_summa)
             
     # Nonni haydovchi inventorysiga qaytarish
     if sale.xodim_id:
@@ -907,6 +1010,15 @@ def delete_sale(id):
     if mijoz_id:
         sync_customer_debt(mijoz_id)
     db.session.commit()
+
+    if customer:
+        text = "\n".join(
+            ["SOTUV O'CHIRILDI", ""]
+            + sale_summary_lines(customer.nomi, *deleted_snapshot)
+            + ["", f"O'chirdi: {current_user.ism}"]
+        )
+        send_telegram_async(customer.nomi, customer.telegram_chat_id, text)
+
     flash('Sotuv ma\'lumoti o\'chirildi va mijoz qarzi yangilandi', 'success')
     return redirect(url_for('sales.list_sales'))
 
@@ -920,8 +1032,13 @@ def add_transfer():
         return redirect(url_for('sales.list_sales'))
     
     if request.method == 'POST':
-        from_xodim_id = request.form.get('from_xodim_id')
-        to_xodim_id = request.form.get('to_xodim_id')
+        from_xodim_id_str = request.form.get('from_xodim_id') or ''
+        to_xodim_id_str = request.form.get('to_xodim_id') or ''
+        if not from_xodim_id_str.isdigit() or not to_xodim_id_str.isdigit():
+            flash('Haydovchilarni tanlang!', 'error')
+            return redirect(url_for('sales.add_transfer'))
+        from_xodim_id = int(from_xodim_id_str)
+        to_xodim_id = int(to_xodim_id_str)
         
         # 4 ta non turini olish
         non_turlar = []
@@ -935,6 +1052,15 @@ def add_transfer():
             flash('Kamida bitta non turi va miqdor kiriting!', 'error')
             return redirect(url_for('sales.add_transfer'))
         
+        kerakli = {}
+        for turi, miqdor in non_turlar[:4]:
+            kerakli[turi] = kerakli.get(turi, 0) + miqdor
+        for turi, miqdor in kerakli.items():
+            mavjud = driver_inventory_total(from_xodim_id, turi)
+            if mavjud < miqdor:
+                flash(f"Beruvchi haydovchida yetarli {turi} yo'q! (Mavjud: {mavjud} dona, Kerak: {miqdor} dona)", 'error')
+                return redirect(url_for('sales.add_transfer'))
+        
         # Oxirgi ochiq smenani topish
         open_smena = DayStatus.query.filter_by(status='ochiq').order_by(DayStatus.id.desc()).first()
         if open_smena:
@@ -945,7 +1071,7 @@ def add_transfer():
             
         # Yangi o'tkazish yaratish
         new_transfer = BreadTransfer(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             smena=current_smena,
             from_xodim_id=from_xodim_id,
             to_xodim_id=to_xodim_id,
@@ -958,40 +1084,11 @@ def add_transfer():
             setattr(new_transfer, f'non_miqdor_{i}', miqdor)
         
         db.session.add(new_transfer)
-        db.session.commit()
         
         # Kimdan (from) inventorydan ayirish va kimga (to) qo'shish
-        for i, (turi, miqdor) in enumerate(non_turlar[:4], 1):
-            if turi and miqdor > 0:
-                # Kimdan ayirish
-                from_inventory = DriverInventory.query.filter_by(
-                    driver_id=from_xodim_id,
-                    non_turi=turi,
-                    sana=datetime.now().date()
-                ).first()
-                
-                if from_inventory:
-                    from_inventory.miqdor -= miqdor
-                    from_inventory.updated_at = uz_datetime()
-                
-                # Kimga qo'shish
-                to_inventory = DriverInventory.query.filter_by(
-                    driver_id=to_xodim_id,
-                    non_turi=turi,
-                    sana=datetime.now().date()
-                ).first()
-                
-                if to_inventory:
-                    to_inventory.miqdor += miqdor
-                    to_inventory.updated_at = uz_datetime()
-                else:
-                    new_inventory = DriverInventory(
-                        driver_id=to_xodim_id,
-                        non_turi=turi,
-                        miqdor=miqdor,
-                        sana=datetime.now().date()
-                    )
-                    db.session.add(new_inventory)
+        for turi, miqdor in non_turlar[:4]:
+            take_from_driver_inventory(from_xodim_id, turi, miqdor)
+            add_to_driver_inventory(to_xodim_id, turi, miqdor, new_transfer.sana)
         
         db.session.commit()
         flash('Non o\'tkazish muvaffaqiyatli saqlandi!', 'success')
@@ -1028,7 +1125,7 @@ def my_transfers():
     # Bugun o'ziga o'tkazilgan nonlar (tandirchidan yoki boshqa haydovchidan)
     transfers = BreadTransfer.query.filter(
         BreadTransfer.to_xodim_id == current_user.employee_id,
-        BreadTransfer.sana == datetime.now().date()
+        BreadTransfer.sana == uz_datetime().date()
     ).order_by(BreadTransfer.created_at.desc()).all()
     
     return render_template('sales/my_transfers.html', transfers=transfers)
@@ -1083,24 +1180,12 @@ def delete_transfer(id):
         turi = getattr(transfer, f'non_turi_{i}')
         miqdor = getattr(transfer, f'non_miqdor_{i}')
         if turi and miqdor > 0:
-            # 1. Kimga berilgan bo'lsa o'shandan ayirish
-            to_inv = DriverInventory.query.filter_by(driver_id=to_id, non_turi=turi, sana=transfer.sana).first()
-            if to_inv:
-                to_inv.miqdor -= miqdor
-                if to_inv.miqdor < 0: to_inv.miqdor = 0
+            # 1. Kimga berilgan bo'lsa o'shandan ayirish (faqat qolgan qismi qaytariladi)
+            qaytmadi = take_from_driver_inventory(to_id, turi, miqdor, prefer_sana=transfer.sana)
             
             # 2. Kimdan olingan bo'lsa o'shanga qaytarish
-            from_inv = DriverInventory.query.filter_by(driver_id=from_id, non_turi=turi, sana=transfer.sana).first()
-            if from_inv:
-                from_inv.miqdor += miqdor
-            else:
-                new_from_inv = DriverInventory(
-                    driver_id=from_id,
-                    non_turi=turi,
-                    miqdor=miqdor,
-                    sana=transfer.sana
-                )
-                db.session.add(new_from_inv)
+            if miqdor - qaytmadi > 0:
+                add_to_driver_inventory(from_id, turi, miqdor - qaytmadi, transfer.sana)
 
     db.session.delete(transfer)
 
@@ -1191,7 +1276,7 @@ def collect_payment(id):
     
     # Status ni yangilash
     payment.status = 'tolandi'
-    payment.collected_at = datetime.now()
+    payment.collected_at = uz_datetime()
     
     # Sotuv qarzini ham yangilash (jami_qarz bilan sinxron qolishi uchun)
     sale = Sale.query.get(payment.sale_id) if payment.sale_id else None
@@ -1208,7 +1293,7 @@ def collect_payment(id):
     last_cash = Cash.query.order_by(Cash.id.desc()).first()
     current_balance = last_cash.balans if last_cash else 0
     new_cash = Cash(
-        sana=datetime.now().date(),
+        sana=uz_datetime().date(),
         kirim=payment.summa,
         balans=current_balance + payment.summa,
         izoh=f"Haydovchi to'lovi: {payment.driver.ism if payment.driver else 'Noma`lum'} - {customer.nomi if customer else 'Noma`lum'}",

@@ -74,7 +74,8 @@ def index():
     if current_user.rol == 'admin' or (current_user.employee and current_user.employee.lavozim == 'Operator'):
         return redirect(url_for('reports.daily_sales'))
 
-    today = datetime.now().date()
+    from models import uz_datetime
+    today = uz_datetime().date()
     
     # Stats (Keep as fallback or for other roles if any)
     daily_sales = db.session.query(func.sum(Sale.tolandi)).filter(Sale.sana == today).scalar() or 0

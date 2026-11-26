@@ -24,7 +24,7 @@ def add_expense():
         jami = miqdor * narx
         
         new_expense = Expense(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             turi=turi,
             summa=jami,
             izoh=izoh
@@ -34,7 +34,7 @@ def add_expense():
         last_cash = Cash.query.order_by(Cash.id.desc()).first()
         current_balance = last_cash.balans if last_cash else 0
         new_cash = Cash(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             chiqim=jami,
             balans=current_balance - jami,
             izoh=f"Xarajat: {turi}",

@@ -30,7 +30,7 @@ def add_employee():
             telefon=telefon,
             oylik=0,
             ish_haqqi_stavka=0,
-            ish_boshlanish=datetime.now().date()
+            ish_boshlanish=uz_datetime().date()
         )
         db.session.add(new_emp)
         db.session.flush() # Get ID before commit

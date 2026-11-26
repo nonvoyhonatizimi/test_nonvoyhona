@@ -169,6 +169,19 @@
                     </tr>
                     {% endfor %}
                 </tbody>
+                {% if sales %}
+                <tfoot class="table-light fw-bold">
+                    <tr>
+                        <td colspan="5" class="text-end">Jami ({{ sales|length }} ta sotuv):</td>
+                        <td>{{ sales|sum(attribute='miqdor') }}</td>
+                        <td></td>
+                        <td>{{ "{:,.0f}".format(sales|sum(attribute='jami_summa')) }}</td>
+                        <td class="text-success">{{ "{:,.0f}".format(sales|sum(attribute='tolandi')) }}</td>
+                        <td class="text-danger">{{ "{:,.0f}".format(sales|sum(attribute='qoldiq_qarz')) }}</td>
+                        <td colspan="2"></td>
+                    </tr>
+                </tfoot>
+                {% endif %}
             </table>
         </div>
 
@@ -390,6 +403,7 @@ document.getElementById('customer_search').addEventListener('input', function() 
                         e.preventDefault();
                         this.value = name;
                         suggestions.style.display = 'none';
+                        document.getElementById('dateFilter').value = '';
                         // Submit form automatically
                         this.closest('form').submit();
                     };
@@ -400,6 +414,14 @@ document.getElementById('customer_search').addEventListener('input', function() 
                 suggestions.style.display = 'none';
             }
         });
+});
+
+const initialCustomerName = document.getElementById('customer_search').value;
+document.getElementById('customer_search').closest('form').addEventListener('submit', function() {
+    const name = document.getElementById('customer_search').value.trim();
+    if (name && name !== initialCustomerName) {
+        document.getElementById('dateFilter').value = '';
+    }
 });
 
 document.addEventListener('click', function(e) {

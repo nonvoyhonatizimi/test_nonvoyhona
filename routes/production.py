@@ -9,7 +9,7 @@ production_bp = Blueprint('production', __name__, url_prefix='/production')
 @login_required
 def list_dough():
     date_str = request.args.get('date')
-    today = datetime.now().date()
+    today = uz_datetime().date()
     
     if date_str:
         try:
@@ -68,7 +68,7 @@ def add_dough():
                                  tanlangan_un_turi=tanlangan_un_turi, mavjud_un_kg=mavjud_un_kg)
         
         new_dough = Dough(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             xodim_id=xodim_id,
             un_turi=tanlangan_un_turi,
             un_kg=un_kg
@@ -156,7 +156,7 @@ def add_bread():
             # Faqat tanlangan non turlarini saqlash
             if non_turi and chiqqan_non > 0:
                 new_bread = BreadMaking(
-                    sana=datetime.now().date(),
+                    sana=uz_datetime().date(),
                     xamir_id=xamir_id,
                     xodim_id=xodim_id,
                     hamir_kg=hamir_kg,  # Barcha turlar uchun bir xil hamir kg
@@ -286,7 +286,7 @@ def add_oven():
         
         # Asosiy Oven yozuvi
         new_oven = Oven(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             xodim_id=tandirchi_id,
             un_kg=yopilgan_non_kg
         )
@@ -362,7 +362,7 @@ def add_oven_transfer():
                 
             # Yangi o'tkazish yaratish
             new_transfer = BreadTransfer(
-                sana=datetime.now().date(),
+                sana=uz_datetime().date(),
                 smena=current_smena,
                 from_xodim_id=from_xodim_id,
                 to_xodim_id=to_xodim_id,
@@ -384,7 +384,7 @@ def add_oven_transfer():
                     inventory = DriverInventory.query.filter_by(
                         driver_id=to_xodim_id,
                         non_turi=turi,
-                        sana=datetime.now().date()
+                        sana=uz_datetime().date()
                     ).first()
                     
                     if inventory:
@@ -395,7 +395,7 @@ def add_oven_transfer():
                             driver_id=to_xodim_id,
                             non_turi=turi,
                             miqdor=miqdor,
-                            sana=datetime.now().date()
+                            sana=uz_datetime().date()
                         )
                         db.session.add(new_inventory)
             
@@ -649,20 +649,13 @@ def delete_oven_transfer(id):
         return redirect(url_for('production.list_oven'))
     
     # Haydovchidan nonni ayirib tashlash (inventoryni to'g'irlash)
+    from routes.sales import take_from_driver_inventory
     to_id = transfer.to_xodim_id
     for i in range(1, 5):
         turi = getattr(transfer, f'non_turi_{i}')
         miqdor = getattr(transfer, f'non_miqdor_{i}')
         if turi and miqdor > 0:
-            inv = DriverInventory.query.filter_by(
-                driver_id=to_id,
-                non_turi=turi,
-                sana=transfer.sana
-            ).first()
-            if inv:
-                inv.miqdor -= miqdor
-                if inv.miqdor < 0: inv.miqdor = 0
-                inv.updated_at = uz_datetime()
+            take_from_driver_inventory(to_id, turi, miqdor, prefer_sana=transfer.sana)
     
     db.session.delete(transfer)
 

@@ -12,56 +12,7 @@ reports_bp = Blueprint('reports', __name__, url_prefix='/reports')
 import os
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
-# Customer to Telegram Group mapping
-CUSTOMER_GROUPS = {
-    "volidam": "-5191200114",
-    "doston": "-5220067597",
-    "sanjar patir": "-5119590423",
-    "noilaxon": "-5136672687",
-    "ziyo patir": "-5285503700",
-    "turonboy": "-5210259696",
-    "shirin patir": "-5189698467",
-    "xojamboy": "-5176607925",
-    "azizbek patir": "-5189297190",
-    "akmal patir": "-5237628560",
-    "shukurullo patir": "-5037602691",
-    "abduqahor patir": "-5032698055",
-    "milyon patir": "-5137038146",
-    "ramshit patir": "-5226227796",
-    "xusanboy patir": "-5282042883",
-    "ishonch patir": "-5223718902",
-    "soxib patir": "-4634207344",
-    "sardor patir": "-5045869711",
-    "lazzat patir": "-5191704673",
-    "paxlavon patir": "-5125695734",
-    "tanxo patir": "-5198380542",
-    "alisher patir": "-5128082473",
-    "asil patir": "-5051316785",
-    "sarvar patir": "-5179819694",
-    "javohir patir": "-5256511315",
-    "kozim patir": "-5213481068",
-    "klara opa": "-5052219586",
-    "rashid patir": "-5036846652",
-    "nodir patir": "-5283359473",
-    "rokiya patir": "-5247807018",
-    "xayotjon": "-5164251745",
-    "shaxboz patir": "-5284778568",
-    "osiyo patir": "-5156743302",
-    "ozbegim": "-5273159369",
-    "sadiya patir": "-5130791038",
-    "ifor patir": "-5158654742",
-    "diyor patir": "-5174351807",
-    "lazzat patir2": "-5238995053",
-    "mamura qirchin": "-5109056175",
-    "dilafruz qirchin": "-5022506055",
-    "saroy patir": "-5168265498",
-    "abbosxon qirchin": "-5216949062",
-    "nasiba qirchin": "-5235937864",
-    "abdulatif": "-5189577253",
-    "pungan baliq": "-5290608744",
-    "tomchi dangara": "-5124985853",
-    "benazir": "-5087901312"
-}
+from routes.sales import get_customer_chat_id
 
 @reports_bp.route('/debts')
 @login_required
@@ -96,12 +47,7 @@ def customer_debts():
         ).group_by(Sale.sana, Sale.non_turi).order_by(Sale.sana.desc()).all()
         
         # Check if customer has telegram group
-        has_telegram = False
-        customer_lower = customer.nomi.lower().strip()
-        for key in CUSTOMER_GROUPS.keys():
-            if key.lower() in customer_lower or customer_lower in key.lower():
-                has_telegram = True
-                break
+        has_telegram = get_customer_chat_id(customer.nomi, customer.telegram_chat_id) is not None
         
         report_data.append({
             'customer': customer,
@@ -154,7 +100,7 @@ def pay_selected_debts(customer_id):
                 total_paid += qarz
                 
                 # DriverPayment ni yangilash (Hisobot uchun muhim)
-                from models import DriverPayment, uz_datetime
+                from models import DriverPayment
                 # Hozirgi ochiq smenani aniqlash (faqat bir marta tepada aniqlaymiz)
                 if 'current_smena' not in locals():
                     from models import DayStatus
@@ -190,7 +136,7 @@ def pay_selected_debts(customer_id):
         last_cash = Cash.query.order_by(Cash.id.desc()).first()
         current_balance = last_cash.balans if last_cash else Decimal('0')
         new_cash = Cash(
-            sana=datetime.now().date(),
+            sana=uz_datetime().date(),
             smena=current_smena,
             kirim=total_paid,
             balans=current_balance + total_paid,
@@ -214,14 +160,7 @@ def send_debt_notification(customer_id):
     from decimal import Decimal
     customer = Customer.query.get_or_404(customer_id)
     
-    # Find matching chat ID
-    chat_id = None
-    customer_lower = customer.nomi.lower().strip()
-    
-    for key, value in CUSTOMER_GROUPS.items():
-        if key.lower() in customer_lower or customer_lower in key.lower():
-            chat_id = value
-            break
+    chat_id = get_customer_chat_id(customer.nomi, customer.telegram_chat_id)
     
     if not chat_id:
         flash(f'Telegram guruh topilmadi: {customer.nomi}', 'error')
@@ -341,7 +280,7 @@ def edit_debt(customer_id):
 def daily_production():
     """Kunlik ishlab chiqarish hisoboti"""
     # Sana parametri
-    filter_date = request.args.get('date', datetime.now().strftime('%Y-%m-%d'))
+    filter_date = request.args.get('date', uz_datetime().strftime('%Y-%m-%d'))
     filter_date = datetime.strptime(filter_date, '%Y-%m-%d').date()
     
     # Xamir ma'lumotlari
@@ -384,8 +323,8 @@ def daily_production():
 def employee_stats():
     """Xodimlar ishi hisoboti"""
     # Sana parametrlari
-    start_date = request.args.get('start_date', (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d'))
-    end_date = request.args.get('end_date', datetime.now().strftime('%Y-%m-%d'))
+    start_date = request.args.get('start_date', (uz_datetime() - timedelta(days=30)).strftime('%Y-%m-%d'))
+    end_date = request.args.get('end_date', uz_datetime().strftime('%Y-%m-%d'))
     start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
     end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
     
@@ -452,7 +391,7 @@ def daily_transfers():
         return redirect(url_for('index'))
     
     # Sana parametri
-    filter_date = request.args.get('date', datetime.now().strftime('%Y-%m-%d'))
+    filter_date = request.args.get('date', uz_datetime().strftime('%Y-%m-%d'))
     filter_date = datetime.strptime(filter_date, '%Y-%m-%d').date()
     
     # Haydovchi → Haydovchi o'tkazishlari
@@ -695,7 +634,7 @@ def daily_sales():
     
     # Ko'rsatish uchun sana (hozirgi vaqt)
     from datetime import date
-    filter_date = date.today()
+    filter_date = uz_datetime().date()
     
     return render_template('reports/daily_sales.html',
                          filter_date=filter_date,
@@ -836,7 +775,7 @@ def close_day():
         return redirect(url_for('reports.daily_sales'))
     
     from datetime import date
-    today = date.today()
+    today = uz_datetime().date()
     
     # Hozirgi ochiq smenani topish
     open_smena = DayStatus.query.filter_by(status='ochiq').order_by(DayStatus.id.desc()).first()

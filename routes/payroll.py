@@ -1,6 +1,6 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from flask_login import login_required, current_user
-from models import db, Employee, Dough, Oven
+from models import db, Employee, Dough, Oven, uz_datetime
 from datetime import datetime, date
 from calendar import monthrange
 
@@ -10,7 +10,7 @@ payroll_bp = Blueprint('payroll', __name__, url_prefix='/payroll')
 @login_required
 def index():
     # Bugungi sana
-    today = date.today()
+    today = uz_datetime().date()
     sana = request.args.get('sana', today.strftime('%Y-%m-%d'))
     
     try:
@@ -83,8 +83,8 @@ def detail(employee_id):
     emp = Employee.query.get_or_404(employee_id)
     
     # Oy va yil
-    yil = int(request.args.get('yil', date.today().year))
-    oy = int(request.args.get('oy', date.today().month))
+    yil = int(request.args.get('yil', uz_datetime().date().year))
+    oy = int(request.args.get('oy', uz_datetime().date().month))
     
     # Oyning birinchi va oxirgi kuni
     _, oxirgi_kun = monthrange(yil, oy)
@@ -225,8 +225,8 @@ def pay_salary(employee_id):
         flash(f"{sana.strftime('%d.%m.%Y')} sanasi uchun to'lov saqlandi!", "success")
         
     # URL argumentlari orqali yil va oyni saqlab qolish
-    yil = request.args.get('yil', date.today().year)
-    oy = request.args.get('oy', date.today().month)
+    yil = request.args.get('yil', uz_datetime().date().year)
+    oy = request.args.get('oy', uz_datetime().date().month)
     return redirect(url_for('payroll.detail', employee_id=employee_id, yil=yil, oy=oy))
 
 @payroll_bp.route('/add_note/<int:employee_id>', methods=['POST'])
@@ -265,8 +265,8 @@ def add_note(employee_id):
     
     flash("Izoh muvaffaqiyatli saqlandi!", "success")
     
-    yil = request.args.get('yil', date.today().year)
-    oy = request.args.get('oy', date.today().month)
+    yil = request.args.get('yil', uz_datetime().date().year)
+    oy = request.args.get('oy', uz_datetime().date().month)
     return redirect(url_for('payroll.detail', employee_id=employee_id, yil=yil, oy=oy))
 
 @payroll_bp.route('/delete_note/<int:note_id>')
@@ -285,6 +285,6 @@ def delete_note(note_id):
     
     flash("Izoh o'chirildi!", "success")
     
-    yil = request.args.get('yil', date.today().year)
-    oy = request.args.get('oy', date.today().month)
+    yil = request.args.get('yil', uz_datetime().date().year)
+    oy = request.args.get('oy', uz_datetime().date().month)
     return redirect(url_for('payroll.detail', employee_id=emp_id, yil=yil, oy=oy))
